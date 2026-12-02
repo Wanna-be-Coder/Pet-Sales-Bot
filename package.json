@@ -1,0 +1,33 @@
+{
+  "name": "sales-agent",
+  "version": "1.0.0",
+  "description": "Friendly Gemini-powered customer support and ordering chat for a pet shop, with a React chat widget",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,magenta \"npm:server\" \"npm --prefix web run dev\"",
+    "server": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "npm --prefix web run build",
+    "chat": "tsx src/cli.ts",
+    "import": "tsx scripts/import-csv.ts",
+    "test": "tsx scripts/test-tools.ts",
+    "typecheck": "tsc --noEmit && npm --prefix web run typecheck"
+  },
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "csv-parse": "^7.0.3",
+    "dotenv": "^18.0.10",
+    "mongodb": "^7.9.1",
+    "mongodb-memory-server": "^11.4.0",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "concurrently": "^10.1.0",
+    "typescript": "^7.0.2"
+  },
+  "private": true
+}

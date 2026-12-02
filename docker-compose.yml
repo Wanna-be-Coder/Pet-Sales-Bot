@@ -1,0 +1,32 @@
+# Pet shop chat: the app plus a MongoDB that keeps orders across restarts.
+#   docker compose up -d --build
+# Settings come from .env (GEMINI_API_KEY is required). APP_PORT picks the host port.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017
+      MONGODB_DB: store
+      PORT: "3001"
+    ports:
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-3001}:3001"
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Not published to the host: only the app can reach it.
+
+volumes:
+  mongo-data:
