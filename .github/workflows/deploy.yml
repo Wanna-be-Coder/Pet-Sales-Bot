@@ -1,0 +1,125 @@
+# Tests every push to main, then deploys it to the VPS (https://chat-pawfect.sheihoise.com).
+#
+# One-time setup, in the GitHub repo under Settings → Secrets and variables → Actions:
+#   DEPLOY_SSH_KEY  private key of a dedicated deploy key whose public half is in the
+#                   server's /root/.ssh/authorized_keys
+# The server keeps its own /opt/sales-agent/.env (Gemini key etc.) and catalog CSVs;
+# neither is sent from GitHub. See scripts/deploy-remote.sh for what runs on the server.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # also allows a manual run from the Actions tab
+
+# One deploy at a time; a newer push waits for the running one instead of cancelling it mid-swap.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DEPLOY_HOST: 165.99.219.4
+  DEPLOY_USER: root
+  # The server's SSH host key, pinned so the runner can't be tricked into talking to another machine.
+  DEPLOY_KNOWN_HOST: "165.99.219.4 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINMWpkXokLVWXAMaPwMRoyYd63vLhX/ChgeQuvcJKYBt"
+  PUBLIC_URL: https://chat-pawfect.sheihoise.com
+
+jobs:
+  test:
+    name: Type-check and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix web
+
+      - name: Type-check server and web app
+        run: npm run typecheck
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Tool tests (in-memory MongoDB, no API key)
+        run: |
+          # The tests load the real catalog CSVs, which are kept out of git (they hold cost
+          # prices). Run them locally with `npm test`; CI skips them when the CSVs are absent.
+          if [ -f products_rows.csv ]; then
+            npm test
+          else
+            echo "::notice::Catalog CSVs aren't in the repo, so the tool tests were skipped. Run npm test locally."
+          fi
+
+  deploy:
+    name: Deploy to VPS
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ env.PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "::error::The DEPLOY_SSH_KEY secret isn't set. Add it under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOST" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host deploy-target
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+          ssh deploy-target true
+
+      - name: Upload release
+        run: |
+          # Only files tracked in git are sent (never .env). Record which commit this is.
+          git archive --format=tar HEAD > release.tar
+          echo "${GITHUB_SHA::7} ($(git log -1 --format=%s | head -c 80))" > .release
+          tar --append -f release.tar .release
+          gzip -c release.tar | ssh deploy-target \
+            'rm -rf /opt/sales-agent.new && mkdir -p /opt/sales-agent.new && tar xzf - -C /opt/sales-agent.new --no-same-owner'
+
+      - name: Build, start and health-check (rolls back on failure)
+        run: ssh deploy-target 'bash -s' < scripts/deploy-remote.sh
+
+      - name: Check the public site
+        run: |
+          for i in $(seq 1 10); do
+            if curl -sf "$PUBLIC_URL/api/health"; then echo; exit 0; fi
+            sleep 3
+          done
+          # The app is running (the server-side health check passed), so this is the proxy:
+          # usually a sheihoise.com deploy reset its Caddyfile and dropped the chat block.
+          echo "::warning::The app is healthy on the server, but $PUBLIC_URL isn't answering. Check that the chat-pawfect block is still in the server's Caddyfile (see TEARDOWN.local.md, Option B)."
+
+      - name: Clean up key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

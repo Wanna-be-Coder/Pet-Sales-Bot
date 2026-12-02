@@ -10,3 +10,4 @@ docs
 *.log
 Dockerfile
 docker-compose.yml
+*.local.md

@@ -1,3 +1,10 @@
 node_modules/
 .env
 dist/
+
+# Local-only notes (deployment details)
+*.local.md
+.DS_Store
+
+# Catalog export (contains cost prices); kept only locally and on the server
+*_rows.csv

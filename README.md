@@ -21,6 +21,15 @@ On startup the server loads the pet store's catalog from the CSVs into an in-mem
 | `npm run import` | Loads the catalog into the MongoDB at `MONGODB_URI` (only for a persistent database) |
 | `npm run typecheck` | Type-checks the server and the web app |
 
+## Docker
+
+```bash
+cp .env.example .env      # set GEMINI_API_KEY
+docker compose up -d --build
+```
+
+This runs the app on port 3001 with a MongoDB container whose data lives in a volume, so orders survive restarts. The catalog is loaded from the CSVs the first time the database is empty. Behind a reverse proxy, set `APP_BIND=127.0.0.1`, `TRUST_PROXY=true`, and, so the proxy can reach the app as `pawfect-chat:3001`, `PROXY_NETWORK=<its docker network>` with `PROXY_NETWORK_EXTERNAL=true`. Each visitor can send `RATE_LIMIT_MESSAGES` chat messages per `RATE_LIMIT_WINDOW_MINUTES` (default 30 per 10 minutes).
+
 ## How it works
 
 ```

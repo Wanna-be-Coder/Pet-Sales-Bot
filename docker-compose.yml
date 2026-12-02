@@ -2,7 +2,7 @@
 #   docker compose up -d --build
 # Settings come from .env (GEMINI_API_KEY is required). APP_PORT picks the host port.
 services:
-  app:
+  pawfect-chat:
     build: .
     restart: unless-stopped
     env_file: .env
@@ -10,11 +10,17 @@ services:
       MONGODB_URI: mongodb://mongo:27017
       MONGODB_DB: store
       PORT: "3001"
+      TRUST_PROXY: ${TRUST_PROXY:-false}
     ports:
       - "${APP_BIND:-0.0.0.0}:${APP_PORT:-3001}:3001"
     depends_on:
       mongo:
         condition: service_healthy
+    networks:
+      - default
+      # Optional: an existing reverse proxy's Docker network, so it can reach this app by
+      # container name. Set PROXY_NETWORK in .env (e.g. shei-hoise_default for the VPS Caddy).
+      - proxy
 
   mongo:
     image: mongo:8.0
@@ -30,3 +36,8 @@ services:
 
 volumes:
   mongo-data:
+
+networks:
+  proxy:
+    name: ${PROXY_NETWORK:-sales-agent_proxy}
+    external: ${PROXY_NETWORK_EXTERNAL:-false}

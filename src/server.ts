@@ -11,6 +11,38 @@ import { openDatabase } from "./database.js";
 
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_MESSAGE_CHARS = 2000;
+
+// ---- Per-visitor rate limit (protects the Gemini quota on a public deployment) ----
+const rateWindowMs = config.rateLimitWindowMinutes * 60 * 1000;
+const hits = new Map<string, number[]>();
+
+function clientIp(req: IncomingMessage): string {
+  if (config.trustProxy) {
+    const forwarded = req.headers["x-forwarded-for"];
+    const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return req.socket.remoteAddress ?? "unknown";
+}
+
+/** Records a message from this IP; returns seconds to wait if it's over the limit, else 0. */
+function rateLimited(ip: string): number {
+  if (config.rateLimitMessages <= 0) return 0;
+  const now = Date.now();
+  const recent = (hits.get(ip) ?? []).filter((t) => t > now - rateWindowMs);
+  if (recent.length >= config.rateLimitMessages) {
+    hits.set(ip, recent);
+    return Math.ceil((recent[0] + rateWindowMs - now) / 1000);
+  }
+  recent.push(now);
+  hits.set(ip, recent);
+  return 0;
+}
+
+setInterval(() => {
+  const cutoff = Date.now() - rateWindowMs;
+  for (const [ip, times] of hits) if (!times.some((t) => t > cutoff)) hits.delete(ip);
+}, 5 * 60 * 1000).unref();
 const WEB_DIST = join(process.cwd(), "web", "dist");
 
 const { c, close, mode } = await openDatabase();
@@ -69,6 +101,12 @@ async function handleChat(req: IncomingMessage, res: ServerResponse) {
   }
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!message) return json(res, 400, { error: "message is required" });
+  const wait = rateLimited(clientIp(req));
+  if (wait) {
+    res.setHeader("retry-after", String(wait));
+    const minutes = Math.ceil(wait / 60);
+    return json(res, 429, { error: `You're sending messages very quickly. Please try again in ${minutes} minute${minutes === 1 ? "" : "s"}.` });
+  }
   if (message.length > MAX_MESSAGE_CHARS) return json(res, 400, { error: `Messages are limited to ${MAX_MESSAGE_CHARS} characters` });
 
   const sessionId =
